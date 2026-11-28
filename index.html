@@ -6,7 +6,7 @@
   <title>نظام إدارة الدلفري - التتبع اللحظي</title>
   <link rel="manifest" href="manifest.json" />
   <meta name="theme-color" content="#0f172a" />
-  
+
   <!-- مكتبة الخرائط Leaflet 1.9.4 -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -53,7 +53,11 @@
     .btn-green { background: var(--green); color: #052e16; }
     .btn-red { background: var(--red); }
     .btn-amber { background: var(--amber); color: #451a03; }
-    .btn-wa { background: var(--wa); color: #052e16; display: flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; padding: 12px; border-radius: 8px; font-weight: bold; margin-top: 8px; }
+    .btn-wa {
+      background: var(--wa); color: #052e16; display: flex; align-items: center;
+      justify-content: center; gap: 8px; text-decoration: none; padding: 12px;
+      border-radius: 8px; font-weight: bold; margin-top: 8px;
+    }
     .btn-sm { padding: 6px 10px; font-size: 0.8rem; width: auto; margin: 2px; }
     #map { height: 360px; width: 100%; border-radius: 10px; z-index: 1; }
     .badge { padding: 4px 8px; border-radius: 6px; font-size: 0.78rem; font-weight: bold; }
@@ -106,7 +110,7 @@
 
   <!-- 2. لوحة تحكم الليدر (Leader Dashboard) -->
   <div id="leaderScreen" class="hidden">
-    
+
     <!-- الخريطة الحية -->
     <div class="card">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
@@ -174,7 +178,7 @@
     <div class="card">
       <h2 id="driverWelcome">مرحباً</h2>
       <p style="font-size:0.85rem; color:var(--muted);" id="gpsStatus">📡 جاري تفعيل تتبع الموقع GPS...</p>
-      
+
       <div class="grid-2">
         <div class="card" style="text-align:center; margin:0;">
           <div style="font-size:0.8rem; color:var(--muted);">طلباتي المنجزة</div>
@@ -231,8 +235,15 @@
   // كلمة مرور الليدر الافتراضية (غيرها لما يناسبك)
   const LEADER_PASSWORD = "admin123";
 
-  firebase.initializeApp(firebaseConfig);
-  const db = firebase.database();
+  let db = null;
+  try {
+    if (firebaseConfig.apiKey && firebaseConfig.apiKey !== "YOUR_API_KEY") {
+      firebase.initializeApp(firebaseConfig);
+      db = firebase.database();
+    }
+  } catch (e) {
+    console.warn("Firebase لم يتم تهيئته بعد:", e);
+  }
 
   let currentRole = null;
   let currentDriverId = null;
@@ -242,7 +253,6 @@
   let lastCoords = null;
   let activeOrderId = null;
 
-  // تحويل الرقم العراقي إلى صيغة واتساب الدولية
   function formatWhatsAppUrl(rawPhone, text = "مرحباً، معك مندوب التوصيل. يرجى إرسال موقعك الحالي (Location).") {
     let clean = rawPhone.replace(/\D/g, '');
     if (clean.startsWith('07')) {
@@ -254,18 +264,16 @@
     return `https://wa.me/${clean}?text=${encodeURIComponent(text)}`;
   }
 
-  // معادلة حساب المسافة بالكيلومتر بين إحداثيين (Haversine)
   function calcDistanceKm(lat1, lon1, lat2, lon2) {
     const R = 6371;
     const dLat = (lat2 - lat1) * Math.PI / 180;
     const dLon = (lon2 - lon1) * Math.PI / 180;
-    const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+    const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
               Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
-              Math.sin(dLon/2) * Math.sin(dLon/2);
+              Math.sin(dLon / 2) * Math.sin(dLon / 2);
     return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
   }
 
-  // التحكم بشاشة الدخول
   function toggleLoginFields() {
     const role = document.getElementById('roleSelect').value;
     document.getElementById('driverLoginFields').classList.toggle('hidden', role !== 'driver');
@@ -278,7 +286,7 @@
     errEl.textContent = "";
 
     if (role === 'leader') {
-      const pass = document.getElementById('leaderPassInput').value;
+      const pass = document.getElementById('leaderPassInput').value.trim();
       if (pass === LEADER_PASSWORD) {
         localStorage.setItem('delivery_role', 'leader');
         initLeaderMode();
@@ -286,9 +294,16 @@
         errEl.textContent = "كلمة مرور الليدر غير صحيحة!";
       }
     } else {
+      if (!db) {
+        errEl.textContent = "يرجى ربط قاعدة بيانات Firebase أولاً لتسجيل دخول المناديب.";
+        return;
+      }
       const id = document.getElementById('driverIdInput').value.trim().toLowerCase();
       const pass = document.getElementById('driverPassInput').value.trim();
-      if (!id || !pass) { errEl.textContent = "أدخل الكود والرمز السري"; return; }
+      if (!id || !pass) {
+        errEl.textContent = "أدخل الكود والرمز السري";
+        return;
+      }
 
       db.ref('drivers/' + id).once('value').then(snap => {
         const data = snap.val();
@@ -296,7 +311,7 @@
           errEl.textContent = "كود المندوب غير موجود، اطلبه من الليدر.";
         } else if (data.blocked) {
           errEl.textContent = "تم إيقاف حسابك من قبل الإدارة.";
-        } else if (data.pass !== pass) {
+        } else if (String(data.pass) !== pass) {
           errEl.textContent = "الرمز السري غير صحيح.";
         } else {
           localStorage.setItem('delivery_role', 'driver');
@@ -313,28 +328,28 @@
     location.reload();
   }
 
-  // ==========================================
-  // 2. منطق الليدر (Leader Logic)
-  // ==========================================
   function initLeaderMode() {
     currentRole = 'leader';
     document.getElementById('loginScreen').classList.add('hidden');
     document.getElementById('leaderScreen').classList.remove('hidden');
     document.getElementById('logoutBtn').classList.remove('hidden');
 
-    // تهيئة الخريطة (مركزها الافتراضي بغداد ويمكنها التحرك تلقائياً لمواقع المناديب)
     map = L.map('map').setView([33.3152, 44.3661], 12);
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap'
     }).addTo(map);
 
-    // الاستماع اللحظي لتحديثات المناديب
+    if (!db) {
+      document.getElementById('ordersHistoryList').innerHTML =
+        '<div style="color:var(--amber);">⚠️ الخريطة تعمل، لكن اربط Firebase لتفعيل المزامنة اللحظية وحفظ البيانات.</div>';
+      return;
+    }
+
     db.ref('drivers').on('value', snap => {
       const drivers = snap.val() || {};
       renderDriversOnMapAndTable(drivers);
     });
 
-    // الاستماع لسجل الطلبات
     db.ref('orders').limitToLast(10).on('value', snap => {
       const orders = snap.val() || {};
       const listEl = document.getElementById('ordersHistoryList');
@@ -356,13 +371,11 @@
     select.innerHTML = '<option value="">-- اختر المندوب --</option>';
 
     Object.entries(drivers).forEach(([id, d]) => {
-      // تحديث القائمة المنسدلة للإسناد
       if (!d.blocked) {
         const statusLabel = d.status === 'available' ? '🟢 متاح' : '🟠 في طلبية';
         select.innerHTML += `<option value="${id}">${d.name} (${statusLabel})</option>`;
       }
 
-      // تحديث الخريطة
       if (d.lat && d.lng) {
         const pinClass = d.blocked ? 'driver-pin offline' : (d.status === 'busy' ? 'driver-pin busy' : 'driver-pin');
         const statusWord = d.status === 'busy' ? 'في طلبية' : 'متاح';
@@ -380,7 +393,6 @@
         }
       }
 
-      // تحديث الجدول
       const badge = d.blocked
         ? '<span class="badge bg-red">موقوف</span>'
         : (d.status === 'busy'
@@ -406,6 +418,7 @@
   }
 
   function addNewDriver() {
+    if (!db) return alert("يرجى ربط Firebase أولاً");
     const id = document.getElementById('newDriverId').value.trim().toLowerCase();
     const name = document.getElementById('newDriverName').value.trim();
     const pass = document.getElementById('newDriverPass').value.trim();
@@ -427,10 +440,12 @@
   }
 
   function toggleBlockDriver(id, blockState) {
+    if (!db) return;
     db.ref('drivers/' + id).update({ blocked: blockState });
   }
 
   function resetDriverStats(id) {
+    if (!db) return;
     if (confirm("هل تريد تصفير عداد الطلبات والمسافة لهذا المندوب؟")) {
       db.ref('drivers/' + id).update({ ordersCount: 0, totalKm: 0 });
     }
@@ -442,6 +457,7 @@
   }
 
   function createOrder() {
+    if (!db) return alert("يرجى ربط Firebase أولاً");
     const phone = document.getElementById('custPhone').value.trim();
     const driverId = document.getElementById('assignDriverSelect').value;
     const note = document.getElementById('orderNote').value.trim();
@@ -449,6 +465,7 @@
 
     db.ref('drivers/' + driverId).once('value').then(snap => {
       const driver = snap.val();
+      if (!driver) return;
       const orderRef = db.ref('orders').push();
       orderRef.set({
         driverId: driverId,
@@ -470,9 +487,6 @@
     });
   }
 
-  // ==========================================
-  // 3. منطق المندوب (Driver Logic)
-  // ==========================================
   function initDriverMode(driverId) {
     currentRole = 'driver';
     currentDriverId = driverId;
@@ -480,12 +494,10 @@
     document.getElementById('driverScreen').classList.remove('hidden');
     document.getElementById('logoutBtn').classList.remove('hidden');
 
-    // إبقاء شاشة الهاتف نشطة أثناء العمل
     if ('wakeLock' in navigator) {
       navigator.wakeLock.request('screen').catch(() => {});
     }
 
-    // الاستماع لبيانات المندوب والطلبيات المسندة له
     db.ref('drivers/' + driverId).on('value', snap => {
       const d = snap.val();
       if (!d || d.blocked) {
@@ -503,4 +515,98 @@
           const order = oSnap.val();
           if (order && order.status === 'active') {
             document.getElementById('activeOrderCard').classList.remove('hidden');
-            document.getElementById('activeCustPho
+            document.getElementById('activeCustPhone').textContent = order.phone;
+            document.getElementById('activeOrderNote').textContent = order.note || "لا توجد ملاحظات";
+            document.getElementById('driverWaBtn').href = formatWhatsAppUrl(order.phone);
+          }
+        });
+      } else {
+        activeOrderId = null;
+        document.getElementById('activeOrderCard').classList.add('hidden');
+      }
+    });
+
+    startGpsTracking(driverId);
+  }
+
+  function startGpsTracking(driverId) {
+    if (!navigator.geolocation) {
+      document.getElementById('gpsStatus').textContent = "❌ المتصفح لا يدعم تحديد الموقع";
+      return;
+    }
+
+    watchId = navigator.geolocation.watchPosition(
+      pos => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        document.getElementById('gpsStatus').textContent = `📡 متصل بالخريطة (الدقة: ${Math.round(pos.coords.accuracy)} متر)`;
+
+        let addedKm = 0;
+        if (lastCoords) {
+          const dist = calcDistanceKm(lastCoords.lat, lastCoords.lng, lat, lng);
+          if (dist > 0.015 && dist < 2) {
+            addedKm = dist;
+          }
+        }
+        lastCoords = { lat, lng };
+
+        if (!db) return;
+        const driverRef = db.ref('drivers/' + driverId);
+        driverRef.once('value').then(snap => {
+          const currentKm = (snap.val() && snap.val().totalKm) || 0;
+          driverRef.update({
+            lat: lat,
+            lng: lng,
+            lastSeen: Date.now(),
+            totalKm: currentKm + addedKm
+          });
+        });
+      },
+      err => {
+        document.getElementById('gpsStatus').textContent = "⚠️ يرجى تفعيل GPS ومنح صلاحية الموقع للتطبيق!";
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+    );
+  }
+
+  function setMyStatus(newStatus) {
+    if (!db || !currentDriverId) return;
+    db.ref('drivers/' + currentDriverId).update({ status: newStatus });
+  }
+
+  function completeActiveOrder() {
+    if (!db || !activeOrderId) return;
+    db.ref('orders/' + activeOrderId).update({ status: 'completed', completedAt: Date.now() });
+
+    const driverRef = db.ref('drivers/' + currentDriverId);
+    driverRef.once('value').then(snap => {
+      const count = (snap.val() && snap.val().ordersCount) || 0;
+      driverRef.update({
+        status: 'available',
+        activeOrderId: null,
+        ordersCount: count + 1
+      });
+    });
+  }
+
+  function updateDriverQuickWa() {
+    const phone = document.getElementById('driverQuickPhone').value;
+    document.getElementById('driverQuickWaBtn').href = formatWhatsAppUrl(phone);
+  }
+
+  window.onload = () => {
+    const savedRole = localStorage.getItem('delivery_role');
+    if (savedRole === 'leader') {
+      initLeaderMode();
+    } else if (savedRole === 'driver' && db) {
+      const savedId = localStorage.getItem('delivery_driver_id');
+      if (savedId) initDriverMode(savedId);
+    }
+  };
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+</script>
+</body>
+</html>
